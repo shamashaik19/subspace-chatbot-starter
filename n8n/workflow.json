@@ -1,0 +1,249 @@
+{
+  "name": "Hasura sendMessage \u2192 OpenRouter",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "sendMessage",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        200,
+        200
+      ],
+      "webhookMethods": {
+        "POST": true
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const body = $json.body || {};\nconst headers = $json.headers || {};\nconst uid = headers['x-hasura-user-id'] || headers['X-Hasura-User-Id'] || headers['x-Hasura-User-Id'];\nreturn [{ json: { chat_id: body.chat_id, content: body.content, user_id: uid } }];\n"
+      },
+      "id": "Extract",
+      "name": "Extract payload",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.HASURA_GRAPHQL_ENDPOINT}}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "headerAuth",
+        "headerAuth": "={{$env.HASURA_ADMIN_SECRET}}",
+        "sendQuery": true,
+        "query": "query VerifyChat($chat_id: uuid!, $user_id: uuid!) {\n  chats(where: {id: {_eq: $chat_id}, user_id: {_eq: $user_id}}) { id }\n}",
+        "variables": "={{ { chat_id: $json.chat_id, user_id: $json.user_id } }}"
+      },
+      "id": "VerifyChat",
+      "name": "Verify chat belongs to user",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        640,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const verify = $items('Verify chat belongs to user', 0, 0).json;\nconst count = (verify && verify.data && verify.data.chats && verify.data.chats.length) || 0;\nif (count === 0) { throw new Error('Forbidden: chat does not belong to user'); }\nreturn items;"
+      },
+      "id": "Guard",
+      "name": "Guard ownership",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        860,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.HASURA_GRAPHQL_ENDPOINT}}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "headerAuth",
+        "headerAuth": "={{$env.HASURA_ADMIN_SECRET}}",
+        "sendQuery": true,
+        "query": "mutation InsertUserMessage($chat_id: uuid!, $content: String!) {\n  insert_messages_one(object: {chat_id: $chat_id, sender: \"user\", content: $content}) {\n    id\n  }\n}",
+        "variables": "={{ { chat_id: $json.chat_id, content: $json.content } }}"
+      },
+      "id": "InsertUser",
+      "name": "Insert user message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1080,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "options": {},
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "jsonParameters": true,
+        "sendBody": true,
+        "bodyParametersJson": "{\"model\": \"openrouter/auto\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a helpful assistant.\"}, {\"role\": \"user\", \"content\": \"={{$json.content}}\"}]}"
+      },
+      "id": "OpenRouter",
+      "name": "OpenRouter Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1300,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "functionCode": "const or = $items('OpenRouter Chat', 0, 0).json;\nconst reply = (or && or.choices && or.choices[0] && or.choices[0].message && or.choices[0].message.content) || 'Sorry, no reply.';\nreturn [{ json: { reply } }];\n"
+      },
+      "id": "ExtractReply",
+      "name": "Extract reply",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$env.HASURA_GRAPHQL_ENDPOINT}}",
+        "options": {},
+        "authentication": "genericCredentialType",
+        "genericAuthType": "headerAuth",
+        "headerAuth": "={{$env.HASURA_ADMIN_SECRET}}",
+        "sendQuery": true,
+        "query": "mutation InsertBotMessage($chat_id: uuid!, $reply: String!) {\n  insert_messages_one(object: {chat_id: $chat_id, sender: \"bot\", content: $reply}) {\n    id\n  }\n}",
+        "variables": "={{ { chat_id: $json.chat_id, reply: $json.reply } }}"
+      },
+      "id": "InsertBot",
+      "name": "Insert bot message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1740,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "responseBody": "={{ { reply: $json.reply } }}",
+        "responseCode": 200
+      },
+      "id": "Respond",
+      "name": "Respond to Hasura",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1960,
+        200
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract payload": {
+      "main": [
+        [
+          {
+            "node": "Verify chat belongs to user",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify chat belongs to user": {
+      "main": [
+        [
+          {
+            "node": "Guard ownership",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guard ownership": {
+      "main": [
+        [
+          {
+            "node": "Insert user message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert user message": {
+      "main": [
+        [
+          {
+            "node": "OpenRouter Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat": {
+      "main": [
+        [
+          {
+            "node": "Extract reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract reply": {
+      "main": [
+        [
+          {
+            "node": "Insert bot message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert bot message": {
+      "main": [
+        [
+          {
+            "node": "Respond to Hasura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsNote": "Set env vars HASURA_GRAPHQL_ENDPOINT, HASURA_ADMIN_SECRET, and add OpenRouter credential with API key."
+  }
+}
